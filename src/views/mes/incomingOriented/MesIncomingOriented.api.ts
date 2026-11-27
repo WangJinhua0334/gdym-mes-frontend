@@ -2,11 +2,10 @@ import { defHttp } from '/@/utils/http/axios';
 import { useUserStore } from '/@/store/modules/user';
 import printJS from 'print-js';
 
-export interface ReceiptResult {
-  billNo: string;
-  items: Array<{ originalCoilNumber: string; internalCoilNumber: string; labelNumber: string }>;
-}
+import type { ReceiptResult } from '../incoming/MesIncoming.api';
+export type { ReceiptResult } from '../incoming/MesIncoming.api';
 
+/** 登记取向收货及钢卷根节点；响应不表示 ERP 采购入库已投递成功。 */
 export const submitReceipt = (params: Record<string, unknown>) =>
   defHttp.post<ReceiptResult>({ url: '/etl/orientedReceiptMaterial/submit', data: params });
 

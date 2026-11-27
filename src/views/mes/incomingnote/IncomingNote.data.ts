@@ -75,7 +75,7 @@ export const columns: BasicColumn[] = [
   {
     title: '收料员工',
     align: 'center',
-    dataIndex: 'createBy_dictText',
+    dataIndex: 'creator_dictText',
     width: 120,
   },
   {

@@ -5,15 +5,23 @@
     COLD_ROLLING_START_TIME_ID,
   } from './ColdRollingStartwork.data';
   import { BasicForm, useForm } from '@/components/Form';
-  import { saveOrUpdate } from './ColdRollingStartwork.api';
   import { useMessage } from '@/hooks/web/useMessage';
   import { onMounted, ref, nextTick } from 'vue';
   import dayjs from 'dayjs';
-  import { defHttp } from '@/utils/http/axios';
 
   const $message = useMessage();
   const emit = defineEmits(['register', 'success']);
   const loading = ref(false);
+  import CoilStartPicker from '../../coilExecution/CoilStartPicker.vue';
+  import { scanStart, submitStart, type StartCandidate } from '../../coilExecution/coilExecution.api';
+  const operationNumber = '20';
+  const candidate = ref<StartCandidate>();
+
+  async function chooseCandidate(row: StartCandidate) {
+    await setFieldsValue({ oldCoilNo: row.coilNo });
+    await queryCoilByNo();
+  }
+
   const previousQualityReport = ref('');
   let coilRequestId = 0;
 
@@ -38,6 +46,7 @@
 
   function clearCoilFields() {
     coilRequestId++;
+    candidate.value = undefined;
     previousQualityReport.value = '';
     setFieldsValue({
       flowCardId: undefined,
@@ -60,6 +69,7 @@
       return;
     }
     coilRequestId++;
+    candidate.value = undefined;
     previousQualityReport.value = '';
     setFieldsValue({
       flowCardId: undefined,
@@ -81,39 +91,36 @@
       return;
     }
     const requestId = ++coilRequestId;
+    candidate.value = undefined;
     previousQualityReport.value = '';
     try {
-      const d: any = await defHttp.get(
-        {
-          url: '/etl/rolling/start/getByCoilNo',
-          params: { coilNo },
-        },
-        { successMessageMode: 'none' }
-      );
+      const d = await scanStart(operationNumber, coilNo);
       if (requestId !== coilRequestId || String(getFieldsValue()?.oldCoilNo ?? '').trim() !== coilNo) return;
       if (!d) {
         $message.createMessage.warning('未找到钢卷数据');
         return;
       }
-      const endW = d.endWeight;
+      const endW = d.weight;
       await setFieldsValue({
-        flowCardId: d.cardId,
-        oldCoilNo: d.newCoilNo,
-        materialId: d.newMaterialId,
-        materialNumber: d.newMaterialNumber,
-        materialName: d.newMaterialName,
-        modelNumber: d.newModelNumber,
-        updateTime: d.updateTime || d.createTime,
+        flowCardId: d.flowCardId,
+        oldCoilNo: d.coilNo,
+        materialId: d.materialId,
+        materialNumber: d.materialNumber,
+        materialName: d.materialName,
+        modelNumber: d.modelNumber,
+        updateTime: d.lastPostedAt,
         exceptedWeight: endW,
         weight: endW,
         startTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
       });
-      if (requestId !== coilRequestId || String(getFieldsValue()?.oldCoilNo ?? '').trim() !== d.newCoilNo) return;
+      if (requestId !== coilRequestId || String(getFieldsValue()?.oldCoilNo ?? '').trim() !== d.coilNo) return;
+      candidate.value = d;
       previousQualityReport.value = d.qualityReport ?? '';
-      $message.createMessage.success(`获取成功: ${d.newCoilNo}`);
+      $message.createMessage.success(`获取成功: ${d.coilNo}`);
       focusInputById(COLD_ROLLING_START_TIME_ID);
     } catch (error: any) {
       if (requestId !== coilRequestId || String(getFieldsValue()?.oldCoilNo ?? '').trim() !== coilNo) return;
+      candidate.value = undefined;
       previousQualityReport.value = '';
       const msg =
         error?.response?.data?.message ||
@@ -131,10 +138,11 @@
       const w = values.weight ?? values.exceptedWeight;
       await requestAddOrEdit({
         ...values,
-        weight: parseFloat(String(w ?? 0)),
+        weight: w,
       });
       await resetFields();
       coilRequestId++;
+      candidate.value = undefined;
       previousQualityReport.value = '';
       setFieldsValue({
         startTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
@@ -149,11 +157,15 @@
 
   async function requestAddOrEdit(values) {
     try {
-      await saveOrUpdate(values);
+      if (!candidate.value || candidate.value.coilNo !== String(values.oldCoilNo).trim()) {
+        throw new Error('请先选择或查询可开工钢卷');
+      }
+      await submitStart(operationNumber, candidate.value, values);
       emit('success');
       $message.createMessage.success('开工成功');
     } catch (error) {
-      console.log(error);
+      $message.createMessage.error(error instanceof Error ? error.message : "开工提交失败");
+      throw error;
     }
   }
 
@@ -168,6 +180,7 @@
 
 <template>
   <div class="custom-form-wrapper mes-process-page-bold">
+    <CoilStartPicker :operation-number="operationNumber" :selected="candidate?.coilNodeId" @choose="chooseCandidate" />
     <BasicForm @register="registerForm" :width="896" />
     <div class="previous-production-data">
       <div class="previous-production-label">上一道工序生产数据</div>

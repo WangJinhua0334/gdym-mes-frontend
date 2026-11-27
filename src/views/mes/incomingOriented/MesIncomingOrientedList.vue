@@ -31,7 +31,7 @@
       <a-divider orientation="left">本次收料结果</a-divider>
       <div class="receipt-result-header">
         <span
-          >采购入库单号：<strong>{{ result.billNo }}</strong> · 共 {{ result.items.length }} 卷</span
+          >本地收货记录 <strong>{{ result.receiptBillId }}</strong> · ERP 同步待处理 · 共 {{ result.items.length }} 卷</span
         >
         <a-button type="primary" :loading="printing" :disabled="submitLoading" preIcon="ant-design:printer-outlined" @click="handlePrint"
           >打印标签</a-button
@@ -50,9 +50,9 @@
   import { formSchema } from './MesIncomingOriented.data';
   import dayjs from 'dayjs';
   import { useMessage } from '/@/hooks/web/useMessage';
-  import { submitReceipt, printReceiptLabels, type ReceiptResult } from './MesIncomingOriented.api';
+  import { submitReceipt, type ReceiptResult } from './MesIncomingOriented.api';
   import { useUserStore } from '/@/store/modules/user';
-  import { getPrintTemplateCode, getReportIdByTemplateCode } from '/@/utils/printTemplate';
+  import { printCoilLabels } from '../coilExecution/printCoilLabels';
 
   const $message = useMessage();
   const userStore = useUserStore();
@@ -129,14 +129,6 @@
     { title: '牌号', dataIndex: 'brand', key: 'brand', width: 140, align: 'center' },
     { title: '重量', dataIndex: 'weight', key: 'weight', width: 120, align: 'center' },
     { title: '生产编号', dataIndex: 'productNumber', key: 'productNumber', width: 140, align: 'center' },
-    {
-      title: '第一道工序',
-      dataIndex: 'firstOperation',
-      key: 'firstOperation',
-      width: 120,
-      align: 'center',
-      customRender: ({ text }) => (String(text) === 'sx' ? '酸洗' : String(text) === 'th' ? '退火' : ''),
-    },
     { title: '车牌号', dataIndex: 'licensePlateNumber', key: 'licensePlateNumber', width: 140, align: 'center' },
     { title: '物料编码', dataIndex: 'materialNumber', key: 'materialNumber', width: 200, align: 'center' },
     { title: '采购订单号', dataIndex: 'purchaseOrderNo', key: 'purchaseOrderNo', width: 200, align: 'center', fixed: 'right' },
@@ -179,13 +171,12 @@
     setFieldsValue({ existCoilNoList: list });
   }
 
-  async function initForm(firstOperation?: string) {
+  async function initForm() {
     await resetFields();
     const savedMaterialDesc = sessionStorage.getItem(`${MATERIAL_DESC_CACHE_KEY}:${userStore.getTenant}`) || '';
     await setFieldsValue({
       inStockTime: dayjs(new Date()).format('YYYY-MM-DD HH:mm:ss'),
       materialDesc: savedMaterialDesc,
-      ...(firstOperation ? { firstOperation } : {}),
     });
     syncExistCoilNoList();
   }
@@ -257,7 +248,6 @@
         allAmountLc: values?.allAmountLc != null ? String(values.allAmountLc) : '',
         licensePlateNumber: values?.licensePlateNumber ?? '',
         productNumber: values?.productNumber ?? '',
-        firstOperation: values?.firstOperation,
       };
       if (editingRowId.value) {
         const idx = currentData.findIndex((r) => r.rowId === editingRowId.value);
@@ -272,7 +262,7 @@
       }
       saveMaterialDesc();
       $message.createMessage.success('保存成功!');
-      await initForm(row.firstOperation);
+      await initForm();
       await nextTick();
       const coilInput = document.querySelector('.oriented-receive-page input[data-field="coilNo"]') as HTMLInputElement | null;
       coilInput?.focus();
@@ -342,7 +332,6 @@
       allAmountLc: record.allAmountLc,
       licensePlateNumber: record.licensePlateNumber,
       productNumber: record.productNumber,
-      firstOperation: record.firstOperation,
       existCoilNoList: getDataSource()
         .filter((r) => r.rowId !== record.rowId)
         .map((r) => r.coilNo)
@@ -391,7 +380,7 @@
         materialName: r.materialName ?? '',
         modelNumber: r.modelNumber ?? '',
         brand: r.brand ?? '',
-        weight: r.weight ?? '',
+        weight: String(r.weight ?? '').replace(/^(\d+\.\d{3})\d+$/, '$1'),
         supplierId: r.supplierId ?? '',
         supplierNumber: r.supplierNumber ?? '',
         stockUnitNumber: r.stockUnitNumber ?? '',
@@ -410,7 +399,6 @@
         licensePlateNumber: r.licensePlateNumber ?? '',
         productNumber: r.productNumber ?? '',
         productionTime: productionTimeStr,
-        firstOperation: r.firstOperation,
       }));
       const params = {
         items,
@@ -419,7 +407,7 @@
       const tenantAtSubmit = Number(userStore.getTenant);
       const response = await submitReceipt(params);
       if (
-        !response?.billNo ||
+        !response?.receiptBillId ||
         response.items?.length !== currentData.length ||
         response.items.some((item) => !item.internalCoilNumber || !item.originalCoilNumber || !item.labelNumber)
       ) {
@@ -443,15 +431,10 @@
 
   async function handlePrint() {
     if (printing.value || !result.value || resultTenant.value !== Number(userStore.getTenant)) return;
-    const printTenant = resultTenant.value;
-    const numbers = result.value.items.map((item) => item.internalCoilNumber);
+    const items = result.value.items;
     printing.value = true;
     try {
-      const templateCode = await getPrintTemplateCode();
-      const reportId = await getReportIdByTemplateCode(templateCode, 'oriented_pick_material_sn');
-      if (!reportId) throw new Error('未配置收料打印模板');
-      if (Number(userStore.getTenant) !== printTenant) return;
-      await printReceiptLabels(reportId, numbers, Number(printTenant));
+      await printCoilLabels(items.map((item) => ({ ...item, coilNo: item.internalCoilNumber })));
       $message.createMessage.success('标签打印窗口已关闭');
     } catch (error) {
       console.error('取向收料标签打印失败', error);

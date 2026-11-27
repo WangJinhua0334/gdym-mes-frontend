@@ -42,6 +42,10 @@
       title: '工序定义',
       api: list,
       columns,
+      defSort: {
+        column: 'operationNumber,id',
+        order: 'asc',
+      },
       canResize: false,
       formConfig: {
         schemas: searchFormSchema,

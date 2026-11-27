@@ -245,35 +245,6 @@ export const formSchema: FormSchema[] = [
     },
   },
   {
-    label: '第一道工序',
-    field: 'firstOperation',
-    component: 'RadioButtonGroup',
-    colProps: { span: 8 },
-    componentProps: {
-      options: [
-        {
-          label: '酸洗',
-          value: 'sx',
-        },
-        {
-          label: '退火',
-          value: 'th',
-        },
-      ],
-    },
-    //中晟组织下收的卷是只需要经过退火工序，星圣组织下收的卷是从酸洗工序开始的 中晟：1003、星圣：1005
-    defaultValue: useUserStore().getTenant == '1003' ? 'th' : 'sx',
-    dynamicRules: () => {
-      return [
-        {
-          required: true,
-          message: '请选择钢卷的第一道工序!',
-          trigger: 'change',
-        },
-      ];
-    },
-  },
-  {
     label: '物料名称',
     field: 'materialName',
     component: 'Input',

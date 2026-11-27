@@ -6,7 +6,6 @@
   } from './AnnealingStartwork.data';
   import { BasicForm, useForm } from '@/components/Form';
   import { BasicModal, useModal } from '@/components/Modal';
-  import { saveOrUpdate } from './AnnealingStartwork.api';
   import { useMessage } from '@/hooks/web/useMessage';
   import { onMounted, ref, nextTick, watch } from 'vue';
   import dayjs from 'dayjs';
@@ -15,6 +14,16 @@
   const $message = useMessage();
   const emit = defineEmits(['register', 'success']);
   const loading = ref(false);
+  import CoilStartPicker from '../../coilExecution/CoilStartPicker.vue';
+  import { scanStart, submitStart, type StartCandidate } from '../../coilExecution/coilExecution.api';
+  const operationNumber = '40';
+  const candidate = ref<StartCandidate>();
+
+  async function chooseCandidate(row: StartCandidate) {
+    await setFieldsValue({ oldCoilNo: row.coilNo });
+    await queryCoilByNo();
+  }
+
   const previousQualityReport = ref('');
   let coilRequestId = 0;
   const isWeightVerified = ref(false);
@@ -70,6 +79,7 @@
 
   function clearCoilFields() {
     coilRequestId++;
+    candidate.value = undefined;
     previousQualityReport.value = '';
     setFieldsValue({
       flowCardId: undefined,
@@ -95,6 +105,7 @@
       return;
     }
     coilRequestId++;
+    candidate.value = undefined;
     previousQualityReport.value = '';
     setFieldsValue({
       flowCardId: undefined,
@@ -116,47 +127,44 @@
       return;
     }
     const requestId = ++coilRequestId;
+    candidate.value = undefined;
     previousQualityReport.value = '';
     try {
-      const d: any = await defHttp.get(
-        {
-          url: '/etl/annealing/start/getByCoilNo',
-          params: { coilNo },
-        },
-        { successMessageMode: 'none' }
-      );
+      const d = await scanStart(operationNumber, coilNo);
       if (requestId !== coilRequestId || String(getFieldsValue()?.oldCoilNo ?? '').trim() !== coilNo) return;
       if (!d) {
         $message.createMessage.warning('未找到钢卷数据');
         return;
       }
-      const ew = parseFloat(String(d.endWeight ?? ''));
+      const ew = parseFloat(String(d.weight ?? ''));
       const rangeVal = 3;
       const rangeDec = rangeVal / 1000;
       const limitedProportion =
         !isNaN(ew) && ew > 0 ? parseFloat((ew * (1 - rangeDec)).toFixed(3)) : undefined;
 
       await setFieldsValue({
-        flowCardId: d.cardId,
-        oldCoilNo: d.newCoilNo,
-        materialId: d.newMaterialId,
-        materialNumber: d.newMaterialNumber,
-        materialName: d.newMaterialName,
-        modelNumber: d.newModelNumber,
-        updateTime: d.updateTime || d.createTime,
-        exceptedWeight: d.endWeight,
+        flowCardId: d.flowCardId,
+        oldCoilNo: d.coilNo,
+        materialId: d.materialId,
+        materialNumber: d.materialNumber,
+        materialName: d.materialName,
+        modelNumber: d.modelNumber,
+        updateTime: d.lastPostedAt,
+        exceptedWeight: d.weight,
         weight: undefined,
         rangeValue: 3,
         limitedProportion,
         startTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
       });
       isWeightVerified.value = false;
-      if (requestId !== coilRequestId || String(getFieldsValue()?.oldCoilNo ?? '').trim() !== d.newCoilNo) return;
+      if (requestId !== coilRequestId || String(getFieldsValue()?.oldCoilNo ?? '').trim() !== d.coilNo) return;
+      candidate.value = d;
       previousQualityReport.value = d.qualityReport ?? '';
-      $message.createMessage.success(`获取成功: ${d.newCoilNo}`);
+      $message.createMessage.success(`获取成功: ${d.coilNo}`);
       focusInputById(ANNEALING_WEIGHT_INPUT_ID);
     } catch (error: any) {
       if (requestId !== coilRequestId || String(getFieldsValue()?.oldCoilNo ?? '').trim() !== coilNo) return;
+      candidate.value = undefined;
       previousQualityReport.value = '';
       const msg =
         error?.response?.data?.message ||
@@ -388,12 +396,13 @@
 
       const submitValues = {
         ...values,
-        weight: parseFloat(String(values.weight || 0)),
+        weight: values.weight,
       };
       await requestAddOrEdit(submitValues);
       isWeightVerified.value = false;
       await resetFields();
       coilRequestId++;
+      candidate.value = undefined;
       previousQualityReport.value = '';
       setFieldsValue({
         startTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
@@ -408,11 +417,15 @@
 
   async function requestAddOrEdit(values) {
     try {
-      await saveOrUpdate(values);
+      if (!candidate.value || candidate.value.coilNo !== String(values.oldCoilNo).trim()) {
+        throw new Error('请先选择或查询可开工钢卷');
+      }
+      await submitStart(operationNumber, candidate.value, values);
       emit('success');
       $message.createMessage.success('开工成功');
     } catch (error) {
-      console.log(error);
+      $message.createMessage.error(error instanceof Error ? error.message : "开工提交失败");
+      throw error;
     }
   }
 
@@ -437,6 +450,7 @@
 
 <template>
   <div class="custom-form-wrapper mes-process-page-bold">
+    <CoilStartPicker :operation-number="operationNumber" :selected="candidate?.coilNodeId" @choose="chooseCandidate" />
     <BasicForm @register="registerForm" :width="896" />
     <div class="previous-production-data">
       <div class="previous-production-label">上一道工序生产数据</div>

@@ -23,6 +23,9 @@
       </BasicTable>
       <div class="table-actions">
         <a-button type="primary" :loading="submitLoading" preIcon="ant-design:check-outlined" @click="handleSubmit"> 提交 </a-button>
+        <a-button v-if="lastReceipt?.tenant === String(userStore.getTenant)" :loading="printing" @click="handlePrint">
+          打印本批标签
+        </a-button>
       </div>
     </div>
   </div>
@@ -36,11 +39,9 @@
   import { formSchema } from './MesIncoming.data';
   import dayjs from 'dayjs';
   import { useMessage } from '/@/hooks/web/useMessage';
-  import { saveOrUpdate } from './MesIncoming.api';
+  import { saveOrUpdate, type ReceiptResult } from './MesIncoming.api';
   import { useUserStore } from '/@/store/modules/user';
-  import { loopPrintJimuReport } from '/@/utils';
-  import { getPrintTemplateCode, getReportIdByTemplateCode } from '/@/utils/printTemplate';
-  import { getToken } from '/@/utils/auth';
+  import { printCoilLabels } from '../coilExecution/printCoilLabels';
 
   const $message = useMessage();
   const userStore = useUserStore();
@@ -48,6 +49,8 @@
   const INPUT_CACHE_KEY = 'mes_incoming_last_input';
   const saveLoading = ref(false);
   const submitLoading = ref(false);
+  const printing = ref(false);
+  const lastReceipt = ref<{ tenant: string; items: ReceiptResult['items'] }>();
   const editingRowId = ref<string | null>(null);
   const licenseHistoryList = ref<string[]>([]);
   const productHistoryList = ref<string[]>([]);
@@ -109,14 +112,6 @@
     { title: '牌号', dataIndex: 'brand', key: 'brand', width: 140, align: 'center' },
     { title: '重量', dataIndex: 'weight', key: 'weight', width: 120, align: 'center' },
     { title: '生产编号', dataIndex: 'productNumber', key: 'productNumber', width: 140, align: 'center' },
-    {
-      title: '第一道工序',
-      dataIndex: 'firstOperation',
-      key: 'firstOperation',
-      width: 120,
-      align: 'center',
-      customRender: ({ text }) => (String(text) === 'sx' ? '酸洗' : String(text) === 'th' ? '退火' : ''),
-    },
     { title: '车牌号', dataIndex: 'licensePlateNumber', key: 'licensePlateNumber', width: 140, align: 'center' },
     { title: '物料编码', dataIndex: 'materialNumber', key: 'materialNumber', width: 200, align: 'center' },
     { title: '采购订单号', dataIndex: 'purchaseOrderNo', key: 'purchaseOrderNo', width: 200, align: 'center' ,fixed: 'right'},
@@ -157,13 +152,12 @@
     setFieldsValue({ existCoilNoList: list });
   }
 
-  async function initForm(firstOperation?: string) {
+  async function initForm() {
     await resetFields();
     const savedMaterialDesc = sessionStorage.getItem(MATERIAL_DESC_CACHE_KEY) || '';
     await setFieldsValue({
       inStockTime: dayjs(new Date()).format('YYYY-MM-DD HH:mm:ss'),
       materialDesc: savedMaterialDesc,
-      ...(firstOperation ? { firstOperation } : {}),
     });
     syncExistCoilNoList();
   }
@@ -226,7 +220,6 @@
         allAmountLc: values?.allAmountLc != null ? String(values.allAmountLc) : '',
         licensePlateNumber: values?.licensePlateNumber ?? '',
         productNumber: values?.productNumber ?? '',
-        firstOperation: values?.firstOperation,
       };
       if (editingRowId.value) {
         const idx = currentData.findIndex((r) => r.rowId === editingRowId.value);
@@ -241,7 +234,7 @@
       }
       saveMaterialDesc();
       $message.createMessage.success('保存成功!');
-      await initForm(row.firstOperation);
+      await initForm();
       await nextTick();
       const coilInput = document.querySelector('.receive-page input[data-field="coilNo"]') as HTMLInputElement | null;
       coilInput?.focus();
@@ -307,7 +300,6 @@
       allAmountLc: record.allAmountLc,
       licensePlateNumber: record.licensePlateNumber,
       productNumber: record.productNumber,
-      firstOperation: record.firstOperation,
       existCoilNoList: getDataSource()
         .filter((r) => r.rowId !== record.rowId)
         .map((r) => r.coilNo)
@@ -356,7 +348,7 @@
         materialName: r.materialName ?? '',
         modelNumber: r.modelNumber ?? '',
         brand: r.brand ?? '',
-        weight: r.weight ?? '',
+        weight: String(r.weight ?? '').replace(/^(\d+\.\d{3})\d+$/, '$1'),
         supplierId: r.supplierId ?? '',
         supplierNumber: r.supplierNumber ?? '',
         stockUnitNumber: r.stockUnitNumber ?? '',
@@ -375,39 +367,41 @@
         licensePlateNumber: r.licensePlateNumber ?? '',
         productNumber: r.productNumber ?? '',
         productionTime: productionTimeStr,
-        firstOperation: r.firstOperation,
       }));
       const params = {
         items,
-        operatorNumber: formValues?.operatorNumber ?? userStore.getUserInfo?.username ?? '',
+        operatorNumber: userStore.getUserInfo?.username ?? '',
       };
-      await saveOrUpdate(params, false);
+      const tenantAtSubmit = String(userStore.getTenant);
+      const response = await saveOrUpdate(params, false);
+      if (tenantAtSubmit !== String(userStore.getTenant)) return;
+      if (!response?.receiptBillId || response.items?.length !== items.length) {
+        $message.createMessage.error('收料结果不完整，请先核对本地收货记录');
+        return;
+      }
+      lastReceipt.value = { tenant: tenantAtSubmit, items: response.items };
       setTableData([]);
       await initForm();
-      $message.createMessage.success('提交成功!');
+      $message.createMessage.success('收货已登记，可以打印本批标签');
 
-      // 提交成功后自动打印标签（参考收料模块打印功能）
-      const coilNumbers = currentData.map((r) => r.coilNo).filter((v) => v);
-      if (coilNumbers.length > 0) {
-        try {
-          const templateCode = await getPrintTemplateCode();
-          const reportId = await getReportIdByTemplateCode(templateCode, 'pick_material_sn');
-          if (reportId) {
-            const printSet: Record<string, { id: string }> = { [reportId]: { id: coilNumbers.join(',') } };
-            loopPrintJimuReport(printSet, getToken, () => {
-              $message.createMessage.success('标签打印成功!');
-            });
-          }
-        } catch (printErr) {
-          console.error('自动打印标签失败:', printErr);
-          $message.createMessage.warning('提交成功，但自动打印标签失败，请手动打印!');
-        }
-      }
     } catch (error) {
       $message.createMessage.error('提交失败，请重试!');
       return Promise.reject(error);
     } finally {
       submitLoading.value = false;
+    }
+  }
+
+  async function handlePrint() {
+    const receipt = lastReceipt.value;
+    if (printing.value || !receipt || receipt.tenant !== String(userStore.getTenant)) return;
+    printing.value = true;
+    try {
+      await printCoilLabels(receipt.items.map((item) => ({ ...item, coilNo: item.internalCoilNumber })));
+    } catch (error) {
+      $message.createMessage.warning(error instanceof Error ? error.message : '打印失败，请重试');
+    } finally {
+      printing.value = false;
     }
   }
 
